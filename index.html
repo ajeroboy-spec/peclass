@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>新莊高中樂樂老師線上點名系統</title>
+    <style>
+        body { font-family: sans-serif; margin: 0; background-color: #f0f2f5; -webkit-tap-highlight-color: transparent; }
+        header { background: #343a40; color: white; padding: 15px; text-align: center; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        #clock { font-size: 12px; color: #ffc107; margin-top: 5px; }
+        .container { padding: 12px; max-width: 600px; margin: auto; }
+        .view-section { display: none; } .active { display: block; }
+        .class-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .btn-class { height: 90px; font-size: 26px; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 12px; font-weight: bold; }
+        .mode-selector { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+        .btn-mode { height: 45px; color: white; border-radius: 8px; border: none; font-weight: bold; font-size: 15px; }
+        .student-row { display: flex; align-items: center; padding: 10px; border-bottom: 1px solid #eee; background: white; }
+        .student-info { flex: 1; }
+        .student-name { font-weight: bold; font-size: 17px; }
+        .badge { font-size: 10px; padding: 2px 5px; border-radius: 5px; margin-right: 4px; font-weight: bold; }
+        .btn-group { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; width: 68%; }
+        .control-btn { padding: 8px 2px; border-radius: 6px; border: 1px solid #ddd; background: #fff; font-size: 13px; font-weight: bold; min-width: 46px; position: relative; }
+        .count-now { color: #fff; font-size: 9px; position: absolute; top: -5px; right: -5px; background: #ff4757; border-radius: 50%; width: 17px; height: 17px; line-height: 17px; text-align: center; border: 1px solid white; }
+        .att-active { background: #ffc107 !important; color: #000; border-color: #fab005; }
+        .plus-active { background: #28a745 !important; color: #fff; border-color: #218838; }
+        .minus-active { background: #dc3545 !important; color: #fff; border-color: #c82333; }
+        .btn-sync { width: 100%; height: 60px; background: #212529; color: #fff; font-size: 19px; margin-top: 20px; border-radius: 30px; border: none; font-weight: bold; box-shadow: 0 4px 10px rgba(0,0,0,0.2); }
+    </style>
+</head>
+<body>
+<header>
+    <div id="header-title">新莊高中樂樂老師點名系統</div>
+    <div id="clock">連線中...</div>
+</header>
+<div class="container">
+    <div id="view-class" class="view-section active"><div class="class-grid" id="class-btns"></div></div>
+    <div id="view-manage" class="view-section">
+        <button onclick="location.reload()" style="width:100%; margin-bottom:10px; padding:10px; border-radius:8px; border:1px solid #ccc; background:#f8f9fa;">← 返回班級選單</button>
+        <div class="mode-selector">
+            <button class="btn-mode" style="background:#6c757d" onclick="setMode('att')">出缺席</button>
+            <button class="btn-mode" style="background:#28a745" onclick="setMode('plus')">加分</button>
+            <button class="btn-mode" style="background:#dc3545" onclick="setMode('minus')">扣分</button>
+        </div>
+        <div id="main-list" style="border-radius:10px; overflow:hidden; border:1px solid #ddd;"></div>
+        <button class="btn-sync" id="sync-btn" onclick="doSync()">🚀 確認同步至雲端</button>
+    </div>
+</div>
+<script>
+    const GAS_URL = "https://script.google.com/macros/s/AKfycbzH9kVEJD2dqOeBDpNqhG7uVSCwxgTV1g1D5SWD3JEbdPhvWYkwlYKnUGO8HODvsIhy/exec"; 
+    let allData = {}, students = [], curClass = "", curMode = 'att';
+
+    setInterval(() => { document.getElementById('clock').innerText = new Date().toLocaleString('zh-TW'); }, 1000);
+
+    window.onload = async () => {
+        try {
+            const res = await fetch(GAS_URL + "?t=" + Date.now());
+            allData = await res.json();
+            const grid = document.getElementById('class-btns');
+            Object.keys(allData).sort().forEach(c => {
+                const b = document.createElement('button'); b.className = 'btn-class'; b.innerText = c;
+                b.onclick = () => loadClass(c);
+                grid.appendChild(b);
+            });
+        } catch (e) { document.getElementById('header-title').innerText = "❌ 無法讀取資料"; }
+    };
+
+    function loadClass(c) {
+        curClass = c;
+        students = allData[c].names.map((n, i) => ({
+            seat: i+1, name: n, att: 'V', log: [], 
+            tP: allData[c].totals[i].plus, tM: allData[c].totals[i].minus
+        }));
+        const saved = localStorage.getItem('TEMP_' + curClass);
+        if (saved && confirm("發現此班級有未同步的暫存紀錄，是否還原？")) { students = JSON.parse(saved); }
+        document.querySelector('.view-section.active').classList.remove('active');
+        document.getElementById('view-manage').classList.add('active');
+        render();
+    }
+
+    function render() {
+        if (curClass) localStorage.setItem('TEMP_' + curClass, JSON.stringify(students));
+        const list = document.getElementById('main-list'); list.innerHTML = "";
+        students.forEach((s, i) => {
+            const row = document.createElement('div'); row.className = 'student-row';
+            let ctrls = "";
+            if(curMode === 'att') {
+                ["V", "曠", "病", "事", "遲"].forEach(t => {
+                    ctrls += `<button class="control-btn ${s.att===t?'att-active':''}" onclick="students[${i}].att='${t}';render()">${t}</button>`;
+                });
+            } else if(curMode === 'plus') {
+                [['+W','水'],['+T','毛'],['+WT','雙']].forEach(it => {
+                    const cnt = s.log.filter(c => c === it[0]).length;
+                    ctrls += `<button class="control-btn ${cnt>0?'plus-active':''}" onclick="score(${i},'${it[0]}')">${it[1]}${cnt>0?`<span class="count-now">${cnt}</span>`:''}</button>`;
+                });
+                ctrls += `<button class="control-btn" onclick="addCus(${i},'+')">其+</button>`;
+            } else {
+                [['-L','遲'],['-P','機'],['-S','罵'],['-E','吃'],['-C','衣'],['-K','褲'],['-F','鞋']].forEach(it => {
+                    const cnt = s.log.filter(c => c.startsWith(it[0])).length;
+                    ctrls += `<button class="control-btn ${cnt>0?'minus-active':''}" onclick="score(${i},'${it[0]}',true)">${it[1]}${cnt>0?`<span class="count-now">${cnt}</span>`:''}</button>`;
+                });
+                ctrls += `<button class="control-btn" onclick="addCus(${i},'-')">其</button>`;
+            }
+            row.innerHTML = `<div class="student-info"><div class="student-name">${s.seat}. ${s.name}</div><div><span class="badge" style="background:#eafaf1;color:#2ecc71;">+${s.tP}</span><span class="badge" style="background:#fef1f1;color:#e74c3c;">-${s.tM}</span></div></div><div class="btn-group">${ctrls}</div>`;
+            list.appendChild(row);
+        });
+    }
+
+    function score(idx, code, isM) {
+        const s = students[idx];
+        const exist = isM ? s.log.filter(x => x.startsWith(code)).length : s.log.filter(x => x === code).length;
+        if (exist > 0 && confirm("移除最後一筆紀錄？")) {
+            const li = isM ? s.log.findLastIndex(x => x.startsWith(code)) : s.log.lastIndexOf(code);
+            s.log.splice(li, 1);
+        } else {
+            if(isM && code==='-S') s.log.push("-S"+(s.log.filter(x=>x.startsWith("-S")).length+1));
+            else s.log.push(code);
+        }
+        render();
+    }
+
+    function addCus(idx, type) {
+        const v = prompt(type === '+' ? "加幾分？" : "扣幾分？");
+        if(v && !isNaN(v)) { students[idx].log.push((type==='+'?'+':'-A')+v); render(); }
+    }
+
+    function setMode(m) { curMode = m; render(); }
+
+    async function doSync() {
+        const btn = document.getElementById('sync-btn'); btn.disabled = true; btn.innerText = "同步中...";
+        try {
+            const res = await fetch(GAS_URL, { method: "POST", body: JSON.stringify({ className: curClass, records: students, selectedDate: new Date() }) });
+            if (await res.text() === "Success") {
+                localStorage.removeItem('TEMP_' + curClass);
+                alert("✅ 同步成功！雲端成績已結算。"); location.reload();
+            } else { throw new Error(); }
+        } catch(e) { alert("❌ 同步失敗，資料已保存在手機暫存。"); btn.disabled = false; btn.innerText = "🚀 重新同步"; }
+    }
+</script>
+</body>
+</html>
